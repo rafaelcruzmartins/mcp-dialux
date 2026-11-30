@@ -55,6 +55,7 @@ Variáveis opcionais: `DIALUX_EXE` (caminho do executável) e `DIALUX_MCP_LOG_DI
 | `dialux_set_maintenance_factor` | FM fixo (todos ou alguns ambientes) | valor lido por ambiente |
 | `dialux_calculate` | Calcula tudo e espera | fim do cálculo; erro se o DIALux registrar falha |
 | `dialux_export_report` | Documentação completa → PDF (arquivo novo) | arquivo gravado |
+| `dialux_room_results` | Em, U0 e Emín de um ambiente lidos no Monitor de resultados (sem PDF) | lidos na interface |
 | `report_read` | PDF → JSON por ambiente: Em, Emin, Emax, U0, g2, UGR, quantidade e potência das luminárias, área, alturas, FM, refletâncias | — |
 
 JSON de entrada do `stf_generate` (comprimentos em metros, refletâncias em fração):

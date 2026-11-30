@@ -187,6 +187,14 @@ def dialux_export_report(out_pdf: str) -> dict[str, Any]:
 
 
 @tool
+def dialux_room_results(room: str) -> dict[str, Any]:
+    """Resultado do plano de uso de um ambiente lido no Monitor de resultados do DIALux (sem PDF):
+    Em (lx), U0 e Emín = Em × U0. Rode depois de dialux_calculate. 'placeholders_warning' = o DIALux avisa
+    que luminárias de reserva (vindas do IFC) influenciam o resultado."""
+    return dialux.room_results(room)
+
+
+@tool
 def report_read(pdf_path: str, rooms: list[str] | None = None) -> dict[str, Any]:
     """Lê um relatório PDF do DIALux evo e devolve, por ambiente: Em, Emin, Emax, U0, g2, UGR,
     quantidade e potência de luminárias, área, alturas, FM e refletâncias."""

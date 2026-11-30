@@ -190,6 +190,7 @@ TOOLS = {
     "materials": ("MenuGotoShowMaterialTool", "MaterialTool", "aid_ChangedSpaceSurfaceRho"),
     "output": ("MenuGotoShowOutputTreeTool", "OutputTreeTool", "aid_RenderProjectDocument"),
     "calcobjects": ("MenuGotoShowCalculationObjectTool", "CalculationObjectTool", None),
+    "results": ("MenuGotoShowCalculationObjectTool", "ResultsMonitorTool", "ResultsMonitorList"),
 }
 
 
@@ -700,7 +701,7 @@ def place_luminaires(room: str, luminaire: str, mounting_height: float | None = 
         return _place(room, luminaire, mounting_height, target_lux, count_x, count_y)
 
 
-def _select_context(kind: str, name: str) -> None:
+def _select_context(kind: str, name: str, single_room_ok: bool = False) -> None:
     """Pick `name` in the view's context selector `kind` ('Storey' or 'Room')."""
     btn_aid = f"ToggleButton_{kind}ContextSelectionButton"
     btn = ui.find(M(), aid=btn_aid, visible=None)
@@ -711,6 +712,17 @@ def _select_context(kind: str, name: str) -> None:
         mi = ui.wait_until(lambda: ui.find(btn, aid="_menuItemControl", visible=None), 8,
                            f"itens do seletor de contexto ({kind})")
     except DialuxUIError:
+        mi = None
+    if mi is None:
+        # With a single candidate DIALux shows no list: the button is a plain toggle for that one item.
+        if kind == "Room" and single_room_ok:
+            if btn.iface_toggle.CurrentToggleState != 1:
+                btn.iface_toggle.Toggle()
+            ui.wait_until(lambda: btn.iface_toggle.CurrentToggleState == 1, 5, f"contexto de ambiente {name}")
+            log.info("contexto Room %s (único ambiente do pavimento, botão liga/desliga)", name)
+            time.sleep(1.0)
+            dismiss_modals()
+            return
         raise DialuxUIError(f"O seletor de contexto ({kind}) está vazio neste estado da vista.")
     prefix = f"MenuItem_{btn_aid}_"
 
@@ -751,12 +763,14 @@ def set_room_context(name: str) -> None:
     aid = rooms().get(name)
     if aid is None:
         raise DialuxUIError(f"Ambiente {name!r} não existe no projeto.")
-    storey = aid.split(ROOMS_NODE, 1)[0].rsplit("_", 1)[-1]
+    storey_path = aid.split(ROOMS_NODE, 1)[0]
+    storey = storey_path.rsplit("_", 1)[-1]
+    alone = sum(1 for a in rooms().values() if a.split(ROOMS_NODE, 1)[0] == storey_path) == 1
     try:
         _select_context("Storey", storey)
     except DialuxUIError as e:
         log.warning("contexto de pavimento %s não definido (%s); seguindo para o ambiente", storey, e)
-    _select_context("Room", name)
+    _select_context("Room", name, single_room_ok=alone)
 
 
 def _place(room, luminaire, mounting_height, target_lux, count_x, count_y) -> dict:
@@ -1030,3 +1044,34 @@ def set_room(name: str, new_name: str | None = None, height: float | None = None
         if changed:
             raise DialuxUIError(f"{final}: propriedades mudaram sem terem sido pedidas: {changed}. Confira o ambiente.")
         return after
+
+
+def room_results(name: str) -> dict:
+    """Em and U0 of the room's work plane from the Results monitor (no report/PDF needed).
+
+    The monitor lists the results of the room in context: group "Plano de uso (<room>)" followed by an
+    item with ResultsMonitorSurfaceResultAverage (Em) and ResultsMonitorSurfaceUniformityAverage (U0).
+    """
+    set_room_context(name)
+    goto("results")
+    lst = ui.wait_until(lambda: ui.find(M(), aid="ResultsMonitorList"), 15, "monitor de resultados")
+    group = f"Plano de uso ({name})"
+
+    def read():
+        items = lst.children()
+        for i, it in enumerate(items):
+            if any(t.element_info.name == group for t in ui.find_all(it, aid="ResultGroupName")):
+                for nxt in items[i + 1:i + 4]:
+                    em = ui.find(nxt, aid="ResultsMonitorSurfaceResultAverage", visible=None)
+                    u0 = ui.find(nxt, aid="ResultsMonitorSurfaceUniformityAverage", visible=None)
+                    if em is not None:
+                        return em.element_info.name, (u0.element_info.name if u0 is not None else None)
+        return None
+
+    em_txt, u0_txt = ui.wait_until(read, 15, f"resultado do plano de uso de {name}")
+    em = float(re.sub(r"[^\d.,]", "", em_txt).replace(",", ".")) if em_txt else None
+    u0 = float(u0_txt.replace(",", ".")) if u0_txt and re.match(r"^[\d.,]+$", u0_txt) else None
+    hint = ui.find(M(), aid="LuminairePlaceholderHintText", visible=None)
+    return {"room": name, "Em_lx": em, "U0": u0,
+            "Emin_lx": round(em * u0) if em is not None and u0 is not None else None,
+            "placeholders_warning": hint is not None and hint.is_visible()}
