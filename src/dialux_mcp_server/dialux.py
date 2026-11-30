@@ -582,39 +582,85 @@ def ldt_identity(path: Path) -> dict:
     return {"manufacturer": kw.get("MANUFAC", ""), "name": kw.get("LUMINAIRE", ""), "number": kw.get("LUMCAT", "")}
 
 
+_CAT_SUFFIX = "_LuminaireCatalogItem"
+
+
+def _with_catalog(action):
+    """Open the luminaire catalog popup and run `action(popup, items)` right away.
+
+    The popup (WPF, StaysOpen=False) closes by itself within ~2 s when DIALux is not the foreground
+    window, so DIALux is brought to the front first and nothing slow happens between opening and acting.
+    It is opened with the luminaire panel's "Abre a lista de luminárias" button when visible, otherwise
+    through the Goto menu.
+    """
+    def live_popup():
+        for w in ui.top_windows():
+            for p in ui.find_all(w, aid="LuminairePopupControl"):
+                its = [i for i in ui.find_all(p, ctype="ListItem")
+                       if (i.element_info.automation_id or "").endswith(_CAT_SUFFIX)]
+                if its:
+                    return p, its
+        return None
+
+    for attempt in (1, 2, 3):
+        dismiss_modals()
+        try:
+            M().set_focus()
+        except Exception:  # noqa: BLE001
+            pass
+        btn = ui.find(M(), aid="LuminaireCatalogButton")
+        if btn is not None and btn.is_enabled():
+            ui.invoke(btn, "abrir lista de luminárias")
+        else:
+            menu("MenuGotoConstructionMode", "MenuGotoShowLuminaireCatalogPopup")
+        try:
+            pop, its = ui.wait_until(live_popup, 6, "catálogo de luminárias", interval=0.15)
+        except DialuxUIError:
+            if attempt == 3:
+                raise
+            continue
+        # ProjectLuminaireFilterToggleButton: state 1 lists recent/imported luminaires, 0 only placed ones
+        flt = ui.find(pop, aid="ProjectLuminaireFilterToggleButton", visible=None)
+        if flt is not None and flt.iface_toggle.CurrentToggleState != 1:
+            flt.iface_toggle.Toggle()
+            got = ui.wait_until(live_popup, 4, "lista do catálogo após filtro", interval=0.15)
+            pop, its = got
+        return action(pop, its)
+    raise DialuxUIError("Catálogo de luminárias não abriu.")
+
+
 def catalog_items() -> list[str]:
-    menu("MenuGotoConstructionMode", "MenuGotoShowLuminaireCatalogPopup")
-    # the popup is a child of the main window or a separate top-level window, depending on the project
-    pop = ui.wait_until(lambda: ui.find_any(aid="LuminairePopupControl", visible=None), 20, "catálogo de luminárias")
-    # ProjectLuminaireFilterToggleButton: state 1 lists recent/imported luminaires, 0 only placed ones
-    flt = ui.find(pop, aid="ProjectLuminaireFilterToggleButton", visible=None)
-    if flt is not None and flt.iface_toggle.CurrentToggleState != 1:
-        flt.iface_toggle.Toggle()
-    time.sleep(1.0)
-    return [i.element_info.automation_id[: -len("_LuminaireCatalogItem")] for i in ui.find_all(pop, ctype="ListItem")
-            if (i.element_info.automation_id or "").endswith("_LuminaireCatalogItem")]
+    return _with_catalog(lambda pop, its: [i.element_info.automation_id[: -len(_CAT_SUFFIX)] for i in its])
 
 
 def activate_luminaire(name: str) -> str:
-    """Pick a luminaire from the catalog popup by (prefix of) its catalog name; returns full name."""
-    items = catalog_items()
-    match = [i for i in items if i == name] or [i for i in items if i.startswith(name)]
-    if not match:
-        raise DialuxUIError(f"Luminária {name!r} não está no catálogo. Disponíveis: {items}")
-    if len(set(match)) > 1:
-        raise DialuxUIError(f"Nome {name!r} ambíguo no catálogo: {sorted(set(match))}. Use o nome completo.")
-    if len(match) > 1:
-        log.warning("catálogo tem %d itens chamados %r; usando o primeiro (mais recente)", len(match), match[0])
-    # first match = most recent (the list is ordered by last use)
-    el = next(i for i in ui.find_all_any(ctype="ListItem")
-              if i.element_info.automation_id == match[0] + "_LuminaireCatalogItem")
-    ui.invoke(el, f"luminária {match[0]}")
-    ui.wait_until(lambda: _is_selected(el), 5, f"luminária {match[0]} selecionada no catálogo")
-    try:  # the popup stays open until the main window gets focus; harmless either way
+    """Pick a luminaire from the catalog popup by (prefix of) its catalog name; returns full name.
+
+    The final check is the active luminaire shown in the luminaires panel (done by the caller).
+    """
+    def pick(pop, its):
+        names = [i.element_info.automation_id[: -len(_CAT_SUFFIX)] for i in its]
+        match = [n for n in names if n == name] or [n for n in names if n.startswith(name)]
+        if not match:
+            raise DialuxUIError(f"Luminária {name!r} não está no catálogo. Disponíveis: {names}")
+        if len(set(match)) > 1:
+            raise DialuxUIError(f"Nome {name!r} ambíguo no catálogo: {sorted(set(match))}. Use o nome completo.")
+        if len(match) > 1:
+            log.warning("catálogo tem %d itens chamados %r; usando o primeiro (mais recente)", len(match), match[0])
+        el = its[names.index(match[0])]  # first match = most recent (list ordered by last use)
+        ui.invoke(el, f"luminária {match[0]}")
+        return match[0]
+
+    full = _with_catalog(pick)
+    try:  # give focus back to the main window so the popup closes before other menus are used
         ui.find(M(), aid="ModeSelectionTabControl").set_focus()
     except Exception:  # noqa: BLE001
         pass
-    return match[0]
+    try:
+        ui.wait_until(lambda: ui.find_any(aid="LuminairePopupControl") is None, 10, "fechar catálogo")
+    except DialuxUIError:
+        log.warning("catálogo de luminárias continua aberto; seguindo")
+    return full
 
 
 def import_luminaire(path: Path) -> dict:
@@ -664,7 +710,6 @@ def _select_context(kind: str, name: str) -> None:
     mi = ui.find(btn, aid="_menuItemControl", visible=None)
     if mi is None:
         raise DialuxUIError(f"O seletor de contexto ({kind}) está vazio neste estado da vista.")
-    mi.iface_expand_collapse.Expand()
     prefix = f"MenuItem_{btn_aid}_"
 
     def item():
@@ -674,7 +719,21 @@ def _select_context(kind: str, name: str) -> None:
                 return x
         return None
 
-    it = ui.wait_until(item, 5, f"{name} no seletor de contexto ({kind})")
+    it = None
+    for attempt in (1, 2):  # a popup still closing (luminaire catalog) can keep the menu from opening
+        mi.iface_expand_collapse.Expand()
+        try:
+            it = ui.wait_until(item, 5, f"{name} no seletor de contexto ({kind})")
+            break
+        except DialuxUIError:
+            if attempt == 2:
+                raise
+            try:
+                mi.iface_expand_collapse.Collapse()
+                M().set_focus()
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(2.0)
     ui.invoke(it, f"contexto {kind} {name}")
     time.sleep(1.0)
     dismiss_modals()
@@ -701,6 +760,7 @@ def set_room_context(name: str) -> None:
 def _place(room, luminaire, mounting_height, target_lux, count_x, count_y) -> dict:
     goto("luminaires", ready=False)  # switch to Light mode first (drops selection)
     room_h = float(room_properties(room)["height"])
+    goto("luminaires")  # the panel's catalog button is the reliable way to open the catalog
     full = activate_luminaire(luminaire)
     set_room_context(room)
     goto("luminaires")
