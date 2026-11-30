@@ -707,8 +707,10 @@ def _select_context(kind: str, name: str) -> None:
     if btn is None:  # e.g. in Documentation mode: go back to a mode with the CAD view
         goto("luminaires", ready=False)
         btn = ui.wait_until(lambda: ui.find(M(), aid=btn_aid, visible=None), 15, f"seletor de contexto ({kind})")
-    mi = ui.find(btn, aid="_menuItemControl", visible=None)
-    if mi is None:
+    try:  # after a storey change the room selector takes a moment to fill
+        mi = ui.wait_until(lambda: ui.find(btn, aid="_menuItemControl", visible=None), 8,
+                           f"itens do seletor de contexto ({kind})")
+    except DialuxUIError:
         raise DialuxUIError(f"O seletor de contexto ({kind}) está vazio neste estado da vista.")
     prefix = f"MenuItem_{btn_aid}_"
 
@@ -786,7 +788,9 @@ def _place(room, luminaire, mounting_height, target_lux, count_x, count_y) -> di
         if not same_number(got, mounting_height):
             raise DialuxUIError(f"Altura de montagem ficou {got} em vez de {mounting_height}.")
     if target_lux is not None:
-        set_field("TargetIlluminance", f"{target_lux:g}", "iluminância alvo", commit_to="EstimatedIlluminance")
+        # no panel rebuild here: the target is checked after "Aplicar novamente" (a rebuild showed the default 500)
+        set_field("TargetIlluminance", f"{target_lux:g}", "iluminância alvo", commit_to="EstimatedIlluminance",
+                  verify=False)
         ui.invoke(ui.find(M(), aid="ResetFieldToPlanningTarget", visible=None), "reaplicar alvo")
         time.sleep(1.5)
         if not same_number(_arr_get("TargetIlluminance"), target_lux, 0.5):

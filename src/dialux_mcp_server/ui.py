@@ -281,13 +281,31 @@ def set_text_win32(el: BaseWrapper, text: str, what: str) -> None:
     hwnd = el.handle
     if not hwnd:
         raise DialuxUIError(f"Campo '{what}' não tem janela Win32 (mensagens indisponíveis).")
+    EM_SETSEL = 0x00B1
     log.info("WM_CHAR %s = %r", what, text)
-    win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, "")
-    for ch in text:
-        win32gui.SendMessage(hwnd, win32con.WM_CHAR, ord(ch), 0)
-    got = get_text(el)  # GetWindowText does not read another process's edit content
-    if got.strip() != text.strip():
-        raise DialuxUIError(f"Campo '{what}': escrevi {text!r} mas li {got!r}.")
+
+    def caret_end():
+        n = len(get_text(el))
+        win32gui.SendMessage(hwnd, EM_SETSEL, n, n)
+
+    # Typing every character lets the dialog's autocomplete move the caret mid-way (seen: the text came out
+    # rotated). So: set all but the last character at once, put the caret at the end and type only the last
+    # character (this is what makes the save dialog take the name), then verify; one fallback variant.
+    attempts = (
+        lambda: (win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, text[:-1]), caret_end(),
+                 win32gui.SendMessage(hwnd, win32con.WM_CHAR, ord(text[-1]), 0)),
+        lambda: (win32gui.SendMessage(hwnd, win32con.WM_SETTEXT, 0, text + " "), caret_end(),
+                 win32gui.SendMessage(hwnd, win32con.WM_CHAR, 8, 0)),  # type a space, then backspace
+    )
+    got = ""
+    for attempt in attempts:
+        attempt()
+        time.sleep(0.3)
+        got = get_text(el)  # GetWindowText does not read another process's edit content
+        if got.strip() == text.strip():
+            return
+        log.warning("campo %s: escrevi %r e li %r; tentando outra forma", what, text, got)
+    raise DialuxUIError(f"Campo '{what}': escrevi {text!r} mas li {got!r}.")
 
 
 def get_text(el: BaseWrapper) -> str:
