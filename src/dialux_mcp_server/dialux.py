@@ -737,7 +737,7 @@ def _select_context(kind: str, name: str, single_room_ok: bool = False) -> None:
     for attempt in (1, 2):  # a popup still closing (luminaire catalog) can keep the menu from opening
         mi.iface_expand_collapse.Expand()
         try:
-            it = ui.wait_until(item, 5, f"{name} no seletor de contexto ({kind})")
+            it = ui.wait_until(item, 8, f"{name} no seletor de contexto ({kind})")
             break
         except DialuxUIError:
             if attempt == 2:
@@ -786,6 +786,29 @@ def _place(room, luminaire, mounting_height, target_lux, count_x, count_y) -> di
     ui.invoke(ui.find(M(), aid="aid_ArrangementFromSpace"), f"distribuição automática em {room}")
     dismiss_modals(1.5)
     ui.wait_until(lambda: ui.find(M(), aid="TargetIlluminance", visible=None), 15, "painel do arranjo")
+    try:
+        return _configure_arrangement(room, full, room_h, mounting_height, target_lux, count_x, count_y)
+    except Exception as e:  # noqa: BLE001
+        # never leave a half-configured arrangement behind (it would light the room for the default 500 lx)
+        removed = _undo_new_arrangement()
+        raise DialuxUIError(f"{e} | arranjo recém-criado {'desfeito' if removed else 'NÃO pôde ser desfeito'}")
+
+
+def _undo_new_arrangement(max_steps: int = 12) -> bool:
+    """Undo until the arrangement just created is gone (its panel disappears)."""
+    for _ in range(max_steps):
+        if ui.find(M(), aid="NumberOfCurrentLuminairesObjectsTextBlock") is None:
+            return True
+        u = ui.find(M(), aid="Undo", visible=None)
+        if u is None or not u.is_enabled():
+            return False
+        ui.invoke(u, "desfazer (arranjo incompleto)")
+        time.sleep(1.2)
+        dismiss_modals(0.5)
+    return ui.find(M(), aid="NumberOfCurrentLuminairesObjectsTextBlock") is None
+
+
+def _configure_arrangement(room, full, room_h, mounting_height, target_lux, count_x, count_y) -> dict:
     # A new field arrangement normally takes the context room's ceiling as mounting height. In projects
     # imported from IFC with absolute storey elevations DIALux proposes a wrong value (e.g. -16.251 m),
     # so the mounting height is always set explicitly (default: room height = surface mounted) and read back.
@@ -802,12 +825,25 @@ def _place(room, luminaire, mounting_height, target_lux, count_x, count_y) -> di
         if not same_number(got, mounting_height):
             raise DialuxUIError(f"Altura de montagem ficou {got} em vez de {mounting_height}.")
     if target_lux is not None:
-        # no panel rebuild here: the target is checked after "Aplicar novamente" (a rebuild showed the default 500)
-        set_field("TargetIlluminance", f"{target_lux:g}", "iluminância alvo", commit_to="EstimatedIlluminance",
-                  verify=False)
-        ui.invoke(ui.find(M(), aid="ResetFieldToPlanningTarget", visible=None), "reaplicar alvo")
-        time.sleep(1.5)
-        if not same_number(_arr_get("TargetIlluminance"), target_lux, 0.5):
+        # No panel rebuild here: the target is checked after "Aplicar novamente". If the typed value was not
+        # committed (focus could not move with DIALux in the background) the reapply uses 500: retry with
+        # DIALux in front.
+        for attempt in (1, 2, 3):
+            if attempt > 1:
+                try:
+                    M().set_focus()
+                except Exception:  # noqa: BLE001
+                    pass
+                time.sleep(1.0)
+            set_field("TargetIlluminance", f"{target_lux:g}", "iluminância alvo", commit_to="EstimatedIlluminance",
+                      verify=False)
+            ui.invoke(ui.find(M(), aid="ResetFieldToPlanningTarget", visible=None), "reaplicar alvo")
+            time.sleep(1.5)
+            dismiss_modals()
+            if same_number(_arr_get("TargetIlluminance"), target_lux, 0.5):
+                break
+            log.warning("%s: alvo ficou %s (tentativa %d)", room, _arr_get("TargetIlluminance"), attempt)
+        else:
             raise DialuxUIError(f"Alvo ficou {_arr_get('TargetIlluminance')} lx.")
     else:
         for aid, v in (("ElementCountX", count_x), ("ElementCountY", count_y)):
