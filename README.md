@@ -52,6 +52,7 @@ Variáveis opcionais: `DIALUX_EXE` (caminho do executável) e `DIALUX_MCP_LOG_DI
 | `dialux_set_reflectances` | Teto/paredes/piso de um ambiente | campos lidos; conferir no relatório |
 | `dialux_import_luminaire` | Importa LDT/IES e ativa a luminária | item no catálogo |
 | `dialux_place_luminaires` | Distribuição automática em campo por ambiente: `target_lux` **ou** `count_x`/`count_y`; `mounting_height` | ambiente do arranjo, quantidade, alvo |
+| `dialux_place_luminaire_at` | Uma luminária numa coordenada exata (ex.: posição do Revit), com rotação; arranjo 1×1 deslocado do centro do ambiente | posição e rotação relidas do painel |
 | `dialux_set_maintenance_factor` | FM fixo (todos ou alguns ambientes) | valor lido por ambiente |
 | `dialux_calculate` | Calcula tudo e espera | fim do cálculo; erro se o DIALux registrar falha |
 | `dialux_export_report` | Documentação completa → PDF (arquivo novo) | arquivo gravado |

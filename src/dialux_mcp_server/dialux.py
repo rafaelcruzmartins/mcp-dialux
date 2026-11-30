@@ -701,6 +701,44 @@ def place_luminaires(room: str, luminaire: str, mounting_height: float | None = 
         return _place(room, luminaire, mounting_height, target_lux, count_x, count_y)
 
 
+def place_luminaire_at(room: str, luminaire: str, x: float, y: float, room_polygon: list,
+                       rotation_z: float | None = None, mounting_height: float | None = None) -> dict:
+    """One luminaire at absolute plan coordinates (same frame as the STF polygons).
+
+    Created as a 1x1 field arrangement in the room: DIALux puts that luminaire at the centre of the room's
+    bounding box and shows the arrangement position in the room's own frame, so the position is shifted by
+    (x, y) - bbox centre and read back.
+    """
+    xs = [float(p[0]) for p in room_polygon]
+    ys = [float(p[1]) for p in room_polygon]
+    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+    with modifying():
+        res = _place(room, luminaire, mounting_height, None, 1, 1)
+        try:
+            if not same_number(_arr_get("ArrangementRotation_Z") or 0, 0, 0.05):
+                raise DialuxUIError(f"arranjo rotacionado ({_arr_get('ArrangementRotation_Z')}°): deslocamento ambíguo")
+            p0 = (float(_arr_get("PolygonPosition_X")), float(_arr_get("PolygonPosition_Y")))
+            want = (p0[0] + x - cx, p0[1] + y - cy)
+            for aid, v in (("PolygonPosition_X", want[0]), ("PolygonPosition_Y", want[1])):
+                got = set_field(aid, f"{v:.3f}", aid, commit_to="ArrangementObjectName")
+                if not same_number(got, round(v, 3), 0.002):
+                    raise DialuxUIError(f"{aid} ficou {got} em vez de {v:.3f}")
+            if rotation_z is not None:
+                rz = rotation_z % 360
+                got = set_field("ElementRotation_Z", f"{rz:.1f}", "rotação", commit_to="ArrangementObjectName")
+                if not same_number(float(got) % 360, rz, 0.15):
+                    raise DialuxUIError(f"rotação ficou {got} em vez de {rz:.1f}")
+            n = ui.find(M(), aid="NumberOfCurrentLuminairesObjectsTextBlock", visible=None).element_info.name
+            if not re.search(r"\b1\b", n):
+                raise DialuxUIError(f"arranjo ficou com '{n}' após mover")
+        except Exception as e:  # noqa: BLE001
+            removed = _undo_new_arrangement(20)
+            raise DialuxUIError(f"{e} | arranjo {'desfeito' if removed else 'NÃO pôde ser desfeito'}")
+        res.update({"x": x, "y": y, "panel_position": [_arr_get("PolygonPosition_X"), _arr_get("PolygonPosition_Y")],
+                    "rotation_z": _arr_get("ElementRotation_Z")})
+        return res
+
+
 def _select_context(kind: str, name: str, single_room_ok: bool = False) -> None:
     """Pick `name` in the view's context selector `kind` ('Storey' or 'Room')."""
     btn_aid = f"ToggleButton_{kind}ContextSelectionButton"

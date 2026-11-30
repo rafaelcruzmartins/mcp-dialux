@@ -169,6 +169,15 @@ def dialux_place_luminaires(room: str, luminaire: str, mounting_height: float | 
 
 
 @tool
+def dialux_place_luminaire_at(room: str, luminaire: str, x: float, y: float, room_polygon: list[list[float]],
+                              rotation_z: float | None = None, mounting_height: float | None = None) -> dict[str, Any]:
+    """Coloca UMA luminária numa coordenada exata (x, y em metros, no mesmo sistema dos polígonos do STF),
+    ex. copiando a posição do Revit. room_polygon = polígono do ambiente usado no STF. rotation_z em graus.
+    mounting_height padrão = teto (sobreposta). Posição e rotação são relidas do painel."""
+    return dialux.place_luminaire_at(room, luminaire, x, y, room_polygon, rotation_z, mounting_height)
+
+
+@tool
 def dialux_set_maintenance_factor(maintenance_factor: float, rooms: list[str] | None = None) -> list[dict[str, Any]]:
     """Define o fator de manutenção (valor fixo) nos ambientes indicados (padrão: todos)."""
     return dialux.set_maintenance_factor(maintenance_factor, rooms)
