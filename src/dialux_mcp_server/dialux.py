@@ -702,13 +702,20 @@ def place_luminaires(room: str, luminaire: str, mounting_height: float | None = 
 
 
 def place_luminaire_at(room: str, luminaire: str, x: float, y: float, room_polygon: list,
-                       rotation_z: float | None = None, mounting_height: float | None = None) -> dict:
+                       rotation_z: float | None = None, mounting_height: float | None = None,
+                       host_room: str | None = None, host_polygon: list | None = None) -> dict:
     """One luminaire at absolute plan coordinates (same frame as the STF polygons).
 
-    Created as a 1x1 field arrangement in the room: DIALux puts that luminaire at the centre of the room's
-    bounding box and shows the arrangement position in the room's own frame, so the position is shifted by
-    (x, y) - bbox centre and read back.
+    Created as a 1x1 field arrangement: DIALux puts that luminaire at the centre of the room's bounding box
+    and shows the arrangement position in the room's own frame (origin = bbox minimum), so the position is
+    shifted by (x, y) - bbox centre and read back. DIALux creates no luminaire when that centre falls outside
+    the room (L-shaped rooms); then pass a rectangular host_room/host_polygon: the arrangement is created
+    there and moved to (x, y). The light is the same; the luminaire is listed under the host room.
     """
+    if host_room:
+        if mounting_height is None:
+            raise DialuxUIError("com host_room informe mounting_height (pé-direito do ambiente de destino)")
+        room, room_polygon = host_room, host_polygon
     xs = [float(p[0]) for p in room_polygon]
     ys = [float(p[1]) for p in room_polygon]
     cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
@@ -717,6 +724,13 @@ def place_luminaire_at(room: str, luminaire: str, x: float, y: float, room_polyg
         try:
             if not same_number(_arr_get("ArrangementRotation_Z") or 0, 0, 0.05):
                 raise DialuxUIError(f"arranjo rotacionado ({_arr_get('ArrangementRotation_Z')}°): deslocamento ambíguo")
+            # With "only fully inside" on, DIALux moves/drops the 1x1 luminaire when the bbox centre is outside
+            # the room (L-shaped rooms), and the shift below would be wrong: turn it off first.
+            strict = ui.find(M(), aid="ElementCountStrictBoundaryCheck", visible=None)
+            if strict is not None and strict.iface_toggle.CurrentToggleState == 1:
+                strict.iface_toggle.Toggle()
+                ui.wait_until(lambda: strict.iface_toggle.CurrentToggleState == 0, 5, "desligar 'apenas internos'")
+                time.sleep(0.8)
             p0 = (float(_arr_get("PolygonPosition_X")), float(_arr_get("PolygonPosition_Y")))
             want = (p0[0] + x - cx, p0[1] + y - cy)
             for aid, v in (("PolygonPosition_X", want[0]), ("PolygonPosition_Y", want[1])):

@@ -170,11 +170,15 @@ def dialux_place_luminaires(room: str, luminaire: str, mounting_height: float | 
 
 @tool
 def dialux_place_luminaire_at(room: str, luminaire: str, x: float, y: float, room_polygon: list[list[float]],
-                              rotation_z: float | None = None, mounting_height: float | None = None) -> dict[str, Any]:
+                              rotation_z: float | None = None, mounting_height: float | None = None,
+                              host_room: str | None = None, host_polygon: list[list[float]] | None = None) -> dict[str, Any]:
     """Coloca UMA luminária numa coordenada exata (x, y em metros, no mesmo sistema dos polígonos do STF),
     ex. copiando a posição do Revit. room_polygon = polígono do ambiente usado no STF. rotation_z em graus.
-    mounting_height padrão = teto (sobreposta). Posição e rotação são relidas do painel."""
-    return dialux.place_luminaire_at(room, luminaire, x, y, room_polygon, rotation_z, mounting_height)
+    mounting_height padrão = teto (sobreposta). Posição e rotação são relidas do painel.
+    Em ambientes em L (centro do retângulo envolvente fora da sala) o DIALux não cria a luminária: passe
+    host_room/host_polygon de um ambiente retangular e mounting_height; ela é criada lá e movida para (x, y)."""
+    return dialux.place_luminaire_at(room, luminaire, x, y, room_polygon, rotation_z, mounting_height,
+                                     host_room, host_polygon)
 
 
 @tool
